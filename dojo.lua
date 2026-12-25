@@ -409,6 +409,10 @@ local function test_play()
     run()
     play('', 'Lesson 1 of', 'YOUR BUFFER', 'Made a mistake? :R')
     play('\27[C', 'Arrows are off')
+    play('i', 'only moves the cursor')
+    play('dw', 'only moves the cursor')
+    if screen():find('E21') then error('raw E21 message\n' .. screen(), 0) end
+    play(':R\r', 'nothing yet')
     play('l', 'Done!')
     play(':D\r', 'Drills start after lesson 17')
     play('\r', 'Lesson 2 of') -- still in the lessons
@@ -748,6 +752,11 @@ local function start()
     prev = completes and '' or k
     S.keys = S.keys + 1
     vim.schedule(render)
+    vim.schedule(function() -- by now the key has run
+      if not vim.v.errmsg:match('^E21:') then return end
+      vim.v.errmsg = ''
+      say('This lesson only moves the cursor.')
+    end)
   end, ns)
 
   local au = api.nvim_create_autocmd
