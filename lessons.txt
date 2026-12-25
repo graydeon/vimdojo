@@ -144,7 +144,7 @@ def greet(name):
 
 
 def main():
-    greet("gray")
+    greet("ada")
 
 = words | Words: w
 w jumps to the start of the next word. Punctuation like ( and , counts as its own word.
@@ -291,7 +291,7 @@ di( empties the parentheses, ci" rewrites a string, da( deletes the parentheses 
 ci" even finds the next string on the line by itself.
 keys: ci"world<Esc>f(di(
 --- start
-greet("gray", times(3, 4))
+greet("ada", times(3, 4))
 --- goal
 greet("world", times())
 

@@ -1,0 +1,9 @@
+# editor and OS leftovers
+*.swp
+*.swo
+*~
+.DS_Store
+
+# intermediate recordings; the finished demo.gif is committed
+*.cast
+*.mp4
