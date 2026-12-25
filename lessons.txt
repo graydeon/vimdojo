@@ -77,7 +77,7 @@ cat
 
 = b-xx | Delete more: x x
 Each x deletes one letter. Press it again to keep deleting.
-Do this: move onto the first extra g, then press x until the word says dog.
+Do this: move onto the first g, then press x until the word says dog.
 keys: llxx
 --- start
 doggg
@@ -223,7 +223,8 @@ let y = 2;
 
 = o | New lines: o O
 o opens a new line below and puts you in insert mode. O opens one above.
-The new line keeps the indent of the one you were on.
+The new line keeps the indent of the one you were on, so here start from the run() line.
+A row of dashes marks a line that only the other side has.
 keys: jOsetup()<Esc>jocleanup()<Esc>
 --- start
 def main():
