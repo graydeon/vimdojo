@@ -22,7 +22,8 @@ case ${1:-lessons} in
 lessons | drill | test) ;;
 stats)
 	[ -f "$log" ] || { echo "no progress yet"; exit; }
-	awk '{ split($4,k,"="); split($5,p,"="); id=$2" "$3; n[id]++; r[id]+=k[2]/p[2] }
+	# v0.1.2 and older could log par=0: skip those lines
+	awk '{ split($4,k,"="); split($5,p,"=") } p[2]+0 > 0 { id=$2" "$3; n[id]++; r[id]+=k[2]/p[2] }
 	     END { for (i in n) printf "%-14s %4d done  %5.2fx par\n", i, n[i], r[i]/n[i] }' "$log" | sort
 	exit
 	;;

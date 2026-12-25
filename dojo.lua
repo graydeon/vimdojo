@@ -19,6 +19,12 @@ local function same(a, b)
   return true
 end
 
+-- is the task finished, with the buffer holding lines and the cursor at c ({row, 0-based col})?
+local function solved(t, lines, c)
+  if t.target then return c[1] == t.target[1] and c[2] == t.target[2] end
+  return same(lines, t.goal)
+end
+
 -- lessons.txt: "= id | Title", tip lines, key: value fields, then "--- start" / "--- goal" blocks.
 local function load_lessons()
   local L, cur, sec = {}, nil, nil
@@ -281,23 +287,24 @@ local function make_drill(d)
     if ok and instr then
       local t = { kind = 'drill', id = d.id, title = d.id, tip = { instr }, start = start, keys = keys, par = par(keys) }
       if type(goal[1]) == 'number' then t.target = goal else t.goal = goal end
-      return t
+      -- not a drill if there is nothing to do, like a jump to where the cursor starts
+      if not solved(t, start, { 1, 0 }) then return t end
     end
   end
 end
 
 ---------------------------------------------------------------- progress log
 -- one line per finished task: time kind id keys=N par=N secs=N hint=0|1
-local function progress()
+local function progress(path)
   local passed, best, ratios = {}, {}, {}
-  local f = io.open(logfile)
+  local f = io.open(path or logfile)
   if not f then return passed, best, ratios end
   for l in f:lines() do
     local kind, id, k, p = l:match('^%S+ (%a+) (%S+) keys=(%d+) par=(%d+)')
     if kind == 'lesson' then
       passed[id] = true
       best[id] = math.min(best[id] or 1e9, tonumber(k))
-    elseif kind == 'drill' then
+    elseif kind == 'drill' and tonumber(p) > 0 then -- v0.1.2 and older could log par=0
       ratios[id] = ratios[id] or {}
       table.insert(ratios[id], tonumber(k) / tonumber(p))
     end
@@ -334,32 +341,60 @@ local function run_test(t)
   api.nvim_buf_set_lines(b, 0, -1, false, t.start)
   api.nvim_win_set_cursor(0, t.cursor and { t.cursor[1], t.cursor[2] } or { 1, 0 })
   if t.setup then api.nvim_feedkeys(tc(t.setup), 'xt', false) end
+  local early = solved(t, api.nvim_buf_get_lines(b, 0, -1, false), api.nvim_win_get_cursor(0))
   api.nvim_feedkeys(tc(t.keys), 'xt', false)
   local lines, c = api.nvim_buf_get_lines(b, 0, -1, false), api.nvim_win_get_cursor(0)
   api.nvim_buf_delete(b, { force = true })
-  if t.target then
-    if c[1] ~= t.target[1] or c[2] ~= t.target[2] then return ('cursor ended at %d %d'):format(c[1], c[2] + 1) end
-  elseif not same(lines, t.goal) then
-    return 'got:\n    ' .. table.concat(lines, '\n    ')
-  end
+  if early then return 'already solved at the start' end
+  if solved(t, lines, c) then return end
+  if t.target then return ('cursor ended at %d %d'):format(c[1], c[2] + 1) end
+  return 'got:\n    ' .. table.concat(lines, '\n    ')
+end
+
+-- a log that holds a par=0 line, as v0.1.2 and older could write, must not break the drill picker or stats
+local function test_old_log()
+  local tmp = vim.fn.tempname()
+  vim.fn.mkdir(tmp, 'p')
+  local log = tmp .. '/vimdojo.log'
+  vim.fn.writefile({
+    '2026-01-01T00:00:00 drill jump keys=0 par=0 secs=0 hint=0',
+    '2026-01-01T00:00:00 drill x keys=0 par=0 secs=0 hint=0',
+    '2026-01-01T00:00:00 drill x keys=6 par=3 secs=1 hint=0',
+  }, log)
+  local _, _, ratios = progress(log)
+  local jump, x = weight(ratios.jump), weight(ratios.x)
+  if jump ~= 3 or x ~= 4 then return ('drill weights: jump %s, x %s'):format(jump, x) end
+  local out = vim.fn.system({ 'env', 'XDG_STATE_HOME=' .. tmp, 'sh', dir .. '/vimdojo', 'stats' })
+  if out ~= ('%-14s %4d done  %5.2fx par\n'):format('drill x', 1, 2) then return 'stats printed:\n' .. out end
 end
 
 local function test()
   set_options()
   local fails, n = 0, 0
-  local function check(name, t)
+  local function report(name, err)
     n = n + 1
-    local err = run_test(t)
     if err then
       fails = fails + 1
-      io.stdout:write(('FAIL %s  keys=%s  %s\n'):format(name, t.keys, err))
+      io.stdout:write(('FAIL %s  %s\n'):format(name, err))
     end
+  end
+  local function check(name, t)
+    local err = run_test(t)
+    report(name, err and ('keys=%s  %s'):format(t.keys, err))
   end
   for i, l in ipairs(LESSONS) do check(('lesson %d %s'):format(i, l.id), l) end
   for _, d in ipairs(DRILLS) do
     for _ = 1, 40 do check('drill ' .. d.id, make_drill(d)) end
+    -- some kinds rarely come out already solved, so look at many more without replaying them
+    local early = 0
+    for _ = 1, 3000 do
+      local t = make_drill(d)
+      if solved(t, t.start, { 1, 0 }) then early = early + 1 end
+    end
+    report('drill ' .. d.id, early > 0 and early .. ' of 3000 already solved at the start')
   end
-  io.stdout:write(('\n%d/%d passed (%d lessons, %d drills)\n'):format(n - fails, n, #LESSONS, n - #LESSONS))
+  report('old log', test_old_log())
+  io.stdout:write(('\n%d/%d passed (%d lessons, %d kinds of drill)\n'):format(n - fails, n, #LESSONS, #DRILLS))
   vim.cmd(fails > 0 and 'cquit' or 'qa!')
 end
 
@@ -510,15 +545,8 @@ end
 local function check()
   local t = S.task
   if S.done or not t then return end
-  local ok
-  if t.target then
-    local c = api.nvim_win_get_cursor(W.work)
-    ok = c[1] == t.target[1] and c[2] == t.target[2]
-  else
-    vim.cmd('diffupdate')
-    ok = same(api.nvim_buf_get_lines(B.work, 0, -1, false), t.goal)
-  end
-  if ok then finish() end
+  if not t.target then vim.cmd('diffupdate') end
+  if solved(t, api.nvim_buf_get_lines(B.work, 0, -1, false), api.nvim_win_get_cursor(W.work)) then finish() end
 end
 
 local function goto_lesson(i)
