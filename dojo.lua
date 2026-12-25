@@ -439,7 +439,7 @@ local function render()
   else
     if S.keys >= 2 * t.par + 2 then S.hinted = true end -- stuck: just show the answer
     lines[status] = S.hinted and ('Answer: ' .. pretty(t.keys) .. '      (press u to undo, or :R and Enter to start over)')
-      or ('Keys used: %d (best possible: %d)      Made a mistake? press u      Quit: type :q then Enter'):format(S.keys, t.par)
+      or ('Keys used: %d (par: %d)      Made a mistake? press u      Quit: type :q then Enter'):format(S.keys, t.par)
   end
   lines[#lines + 1] = 'More: :H answer   :R start over   :S skip   :L list lessons   :D drills'
   put(B.tip, lines)
@@ -492,7 +492,7 @@ local function finish()
   f:write(('%s %s %s keys=%d par=%d secs=%d hint=%d\n'):format(os.date('%Y-%m-%dT%H:%M:%S'), t.kind, t.id,
     S.keys, t.par, secs, S.hinted and 1 or 0))
   f:close()
-  local verdict = S.keys <= t.par and 'That is the best possible.'
+  local verdict = S.keys < t.par and 'Under par!' or S.keys == t.par and 'That is par.'
     or ('It can be done in %d: %s'):format(t.par, pretty(t.keys))
   S.result = ('Done! %d key%s. %s      Press Enter for the next one.'):format(S.keys, S.keys == 1 and '' or 's', verdict)
   render()
