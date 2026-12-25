@@ -18,13 +18,15 @@ git clone https://github.com/graydeon/vimdojo
 ./vimdojo/vimdojo
 ```
 
-Needs Neovim 0.9 or newer (`nvim --version`) on Linux or macOS.
+Needs Neovim 0.9 or newer (`nvim --version`) on Linux or macOS. To get it, use
+[Neovim's install page](https://neovim.io/doc/install/). The packages in Debian 12 and
+Ubuntu 22.04 are too old.
 
 ## What you get
 
 - 35 lessons, from `h j k l` to text objects, search and the dot command.
-- 15 kinds of endless random drills, unlocked as you finish lessons. The ones you are slow at
-  come up more often.
+- 15 kinds of endless random drills, unlocked as you finish lessons, the first after
+  lesson 17. The ones you are slow at come up more often.
 - A live readout of what each key you press means.
 
 ```
@@ -37,6 +39,7 @@ vimdojo test     replays every solution headless
 To run it from anywhere, symlink it into a directory on your `PATH`:
 
 ```sh
+mkdir -p ~/.local/bin
 ln -s "$PWD/vimdojo/vimdojo" ~/.local/bin/vimdojo
 ```
 

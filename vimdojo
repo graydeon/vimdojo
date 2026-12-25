@@ -31,9 +31,9 @@ stats)
 *) sed -n '2,6s/^# //p' "$self" >&2; exit 2 ;;
 esac
 
-command -v nvim >/dev/null || { echo "vimdojo needs Neovim 0.9 or newer (nvim not found)" >&2; exit 1; }
+command -v nvim >/dev/null || { echo "vimdojo needs Neovim 0.9 or newer (nvim not found): https://neovim.io/doc/install/" >&2; exit 1; }
 case $(nvim --version) in
-"NVIM v0."[0-8].*) echo "vimdojo needs Neovim 0.9 or newer" >&2; exit 1 ;;
+"NVIM v0."[0-8].*) echo "vimdojo needs Neovim 0.9 or newer, this is $(nvim --version | head -n 1): https://neovim.io/doc/install/" >&2; exit 1 ;;
 esac
 
 export DOJO_MODE="${1:-lessons}"

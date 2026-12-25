@@ -368,6 +368,73 @@ local function test_old_log()
   if out ~= ('%-14s %4d done  %5.2fx par\n'):format('drill x', 1, 2) then return 'stats printed:\n' .. out end
 end
 
+-- play the real game in an 80x24 terminal, the way someone new to vim would
+local function test_play()
+  local tmp = vim.fn.tempname()
+  vim.fn.mkdir(tmp, 'p')
+  vim.o.columns, vim.o.lines = 100, 40
+  local job, buf, steps
+  local function screen()
+    return table.concat(api.nvim_buf_get_lines(buf, -25, -1, false), '\n')
+  end
+  local function run(...)
+    buf = api.nvim_create_buf(false, true)
+    api.nvim_open_win(buf, true, { relative = 'editor', width = 80, height = 24, row = 0, col = 0 })
+    job = vim.fn.termopen({ 'env', 'XDG_STATE_HOME=' .. tmp, 'TERM=xterm-256color', 'sh', dir .. '/vimdojo', ... })
+  end
+  -- send keys, then wait until every text shows; the game must never stop at an error or a prompt
+  local function play(keys, ...)
+    vim.fn.chansend(job, keys)
+    local want = { ... }
+    local missing
+    vim.wait(5000, function()
+      missing = nil
+      for _, w in ipairs(want) do
+        if not screen():find(w, 1, true) then missing = w end
+      end
+      return not missing
+    end, 20)
+    local bad = screen():match('Press ENTER') or screen():match('dojo%.lua:%d+')
+    if missing or bad then
+      error(('step %d: %s\n%s'):format(steps, missing and 'no "' .. missing .. '"' or 'shows ' .. bad, screen()), 0)
+    end
+    steps = steps + 1
+  end
+  local function quit()
+    vim.fn.chansend(job, ':q\r')
+    if vim.fn.jobwait({ job }, 5000)[1] ~= 0 then error('step ' .. steps .. ': :q did not quit\n' .. screen(), 0) end
+  end
+  local ok, err = pcall(function()
+    steps = 1
+    run()
+    play('', 'Lesson 1 of', 'YOUR BUFFER', 'Made a mistake? :R')
+    play('\27[C', 'Arrows are off')
+    play('l', 'Done!')
+    play(':D\r', 'Drills start after lesson 17')
+    play('\r', 'Lesson 2 of') -- still in the lessons
+    play(':L 10\r', 'Lesson 10 of', 'Made a mistake? press u')
+    play(':H\r', 'Answer: llibig Space Esc')
+    play('llibig \27', 'Done! 8 keys. That is par.')
+    vim.fn.chansend(job, 'q:') -- a slip for :q
+    vim.wait(300)
+    play('', 'Done! 8 keys')
+    quit()
+    run('drill')
+    play('', 'Lesson 2 of', 'Drills start after lesson 17')
+    quit()
+    local log = {}
+    for i = 1, #LESSONS - 1 do log[i] = ('2026-01-01T00:00:00 lesson %s keys=1 par=1 secs=0 hint=0'):format(LESSONS[i].id) end
+    vim.fn.writefile(log, tmp .. '/vimdojo.log')
+    run()
+    play('', ('Lesson %d of'):format(#LESSONS))
+    play('J', 'Done!')
+    play('\r', 'Drill: ', 'All lessons done')
+    quit()
+  end)
+  vim.fn.jobstop(job)
+  return not ok and err or nil
+end
+
 local function test()
   set_options()
   local fails, n = 0, 0
@@ -394,6 +461,7 @@ local function test()
     report('drill ' .. d.id, early > 0 and early .. ' of 3000 already solved at the start')
   end
   report('old log', test_old_log())
+  report('play', test_play())
   io.stdout:write(('\n%d/%d passed (%d lessons, %d kinds of drill)\n'):format(n - fails, n, #LESSONS, #DRILLS))
   vim.cmd(fails > 0 and 'cquit' or 'qa!')
 end
@@ -440,9 +508,14 @@ local function put(b, lines)
   vim.bo[b].modifiable = false
 end
 
+-- say it at the bottom, after any redraw a new task causes; over about 50 letters stops the game at a prompt
+local function say(msg, hl)
+  vim.schedule(function() api.nvim_echo({ { msg, hl or 'WarningMsg' } }, false, {}) end)
+end
+
 -- keys as a person would say them: ihi<Esc> -> ihi Esc
 local function pretty(keys)
-  return (keys:gsub('<Esc>', ' Esc '):gsub('<CR>', ' Enter '):gsub('<lt>', '<'):gsub('%s+$', ''))
+  return (keys:gsub(' <Esc>', ' Space Esc '):gsub('<Esc>', ' Esc '):gsub('<CR>', ' Enter '):gsub('<lt>', '<'):gsub('%s+$', ''))
 end
 
 local MODES = {
@@ -481,8 +554,9 @@ local function render()
     lines[status] = S.result
   else
     if S.keys >= 2 * t.par + 2 then S.hinted = true end -- stuck: just show the answer
-    lines[status] = S.hinted and ('Answer: ' .. pretty(t.keys) .. '      (press u to undo, or :R and Enter to start over)')
-      or ('Keys used: %d (par: %d)      Made a mistake? press u      Quit: type :q then Enter'):format(S.keys, t.par)
+    -- u only helps where the text can change
+    lines[status] = S.hinted and ('Answer: %s      (%s:R and Enter to start over)'):format(pretty(t.keys), t.target and '' or 'press u to undo, or ')
+      or ('Keys used: %d (par: %d)   Made a mistake? %s   Quit: :q then Enter'):format(S.keys, t.par, t.target and ':R then Enter' or 'press u')
   end
   lines[#lines + 1] = 'More: :H answer   :R start over   :S skip   :L list lessons   :D drills'
   put(B.tip, lines)
@@ -564,10 +638,17 @@ local function new_drill()
     end
   end
   if #pool == 0 then
-    api.nvim_echo({ { 'No drills unlocked yet' .. (S.filter and (' for ' .. S.filter) or '') .. '. Finish more lessons first.', 'WarningMsg' } }, false, {})
+    local first
+    for i, l in ipairs(LESSONS) do
+      for _, d in ipairs(DRILLS) do
+        if d.needs == l.id and (not S.filter or d.id == S.filter) then first = first or i end
+      end
+    end
+    say(first and ('%s start after lesson %d.'):format(S.filter and S.filter .. ' drills' or 'Drills', first) or 'There is no drill with that name.')
     S.filter = nil
     return
   end
+  S.mode = 'drill'
   local r = math.random() * total
   for _, p in ipairs(pool) do
     r = r - p[2]
@@ -579,9 +660,8 @@ end
 local function next_task()
   if S.mode == 'drill' then return new_drill() end
   if S.li < #LESSONS then return goto_lesson(S.li + 1) end
-  api.nvim_echo({ { 'All lessons done. Drills from here on.', 'DojoDone' } }, false, {})
-  S.mode = 'drill'
   new_drill()
+  if S.mode == 'drill' then say('All lessons done. Drills from here on.', 'DojoDone') end
 end
 
 local function list()
@@ -621,7 +701,7 @@ local function start()
   api.nvim_set_current_win(W.work)
 
   vim.wo[W.work].number, vim.wo[W.work].relativenumber, vim.wo[W.work].cursorline = true, true, true
-  vim.wo[W.work].winbar = '%#Title# YOUR BUFFER  %#Comment#(line numbers count away from the cursor)'
+  vim.wo[W.work].winbar = '%#Title# YOUR BUFFER  %#Comment#(numbers = lines away)'
   vim.wo[W.goal].number, vim.wo[W.goal].winbar = true, '%#Title# GOAL'
   vim.wo[W.tip].wrap, vim.wo[W.tip].linebreak, vim.wo[W.tip].winfixheight = true, true, true
   vim.wo[W.tip].statusline = '%#WinSeparator#%{repeat("─", winwidth(0))}'
@@ -661,13 +741,18 @@ local function start()
   au('WinEnter', { callback = function()
     if S.quitting or api.nvim_get_current_win() == W.work then return end
     vim.schedule(function()
-      if api.nvim_win_is_valid(W.work) then api.nvim_set_current_win(W.work) end
+      -- q: (a slip for :q) opens the list of past commands: close it, without the QuitPre above
+      if vim.fn.getcmdwintype() ~= '' then
+        vim.cmd('noautocmd quit')
+      elseif api.nvim_win_is_valid(W.work) then
+        api.nvim_set_current_win(W.work)
+      end
     end)
   end })
   pcall(vim.keymap.del, 'n', 'Y') -- plain vim Y (yank line), as the lessons teach
   for _, k in ipairs({ '<Up>', '<Down>', '<Left>', '<Right>' }) do
     vim.keymap.set({ 'n', 'i', 'v' }, k, function()
-      api.nvim_echo({ { 'Arrows are off. Use h j k l (Esc first if you are typing).', 'WarningMsg' } }, false, {})
+      say(api.nvim_get_mode().mode == 'i' and 'Arrows are off. Press Esc, then use h j k l.' or 'Arrows are off. Use h j k l.')
     end)
   end
   vim.keymap.set('n', '<CR>', function() return S.done and '<Cmd>S<CR>' or '<CR>' end, { expr = true })
@@ -681,20 +766,20 @@ local function start()
     if i and LESSONS[i] then goto_lesson(i) else list() end
   end, { nargs = '?' })
   cmd('D', function(o)
-    S.mode, S.filter = 'drill', o.args ~= '' and o.args or nil
+    S.filter = o.args ~= '' and o.args or nil
     new_drill()
   end, { nargs = '?' })
 
   local passed = progress()
   for i, l in ipairs(LESSONS) do
     if not passed[l.id] then
-      if mode == 'drill' then break end
-      return goto_lesson(i)
+      goto_lesson(i)
+      if mode == 'drill' then new_drill() end -- stays on the lesson if nothing is unlocked
+      return
     end
   end
-  S.mode, S.li = 'drill', #LESSONS
+  S.li = #LESSONS
   new_drill()
-  if not S.task then goto_lesson(1) end
 end
 
 if mode == 'test' then
