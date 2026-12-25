@@ -429,6 +429,10 @@ local function test_play()
     play('', ('Lesson %d of'):format(#LESSONS))
     play('J', 'Done!')
     play('\r', 'Drill: ', 'All lessons done')
+    play(':L 34\r', 'Lesson 34 of')
+    play('wgUiw', 'U = uppercase', 'w (the word)', 'Done!') -- not U = undo line, w = next word
+    play(':L 18\r', 'Lesson 18 of')
+    play('Ggg', 'g = first line')
     quit()
   end)
   vim.fn.jobstop(job)
@@ -481,16 +485,22 @@ local MEANS = {
   S = 'replace line, type', C = 'change to line end', D = 'delete to line end', ['*'] = 'search this word',
   ['%'] = 'matching bracket', ['\27'] = 'Esc: back to NORMAL', ['\r'] = 'Enter',
 }
+-- after g the next key means something else
+local AFTER_G = { g = 'first line', U = 'uppercase... what?', u = 'lowercase... what?', ['~'] = 'flip case... what?' }
+-- the second result is true when k only completes the key before it, so it says nothing about the next one
 local function meaning(k, m, prev)
-  local key = ({ ['\27'] = 'Esc', ['\r'] = 'Enter', [' '] = 'Space', ['\18'] = 'Ctrl-r' })[k]
+  local key = ({ ['\27'] = 'Esc', ['\128kb'] = 'Backspace', ['\r'] = 'Enter', [' '] = 'Space', ['\18'] = 'Ctrl-r' })[k]
     or (k:byte() and k:byte() < 32 and '^' .. string.char(k:byte() + 64)) or (k:find('^\128') and '<key>') or k
   if m:sub(1, 1) == 'i' or m:sub(1, 1) == 'R' or (m:sub(1, 1) == 'c' and k ~= '\27') then
-    return k == '\27' and 'Esc (back to NORMAL)' or key == 'Space' and '(space)' or ('"' .. key .. '"')
+    return k == '\27' and 'Esc (back to NORMAL)' or key == 'Space' and '(space)'
+      or key == 'Backspace' and '(Backspace)' or ('"' .. key .. '"'), true
   end
   if prev:match('^[fFtTr]$') and m:sub(1, 2) ~= 'no' or prev:match('^[fFtT]$') then
-    return key .. ' (that letter)'
+    return key .. ' (that letter)', true
   end
+  if prev == 'g' then return key .. (AFTER_G[k] and ' = ' .. AFTER_G[k] or '') end
   if m:sub(1, 2) == 'no' or prev:match('^[dcy]$') then
+    if prev == 'i' or prev == 'a' then return key .. (k == 'w' and ' (the word)' or ''), true end
     if k == prev then return key .. ' (the whole line)' end
     if k == 'i' then return 'i (inside...)' end
     if k == 'a' then return 'a (around...)' end
@@ -719,9 +729,10 @@ local function start()
       mute = true
       vim.schedule(function() mute = false end)
     end
-    S.said[#S.said + 1] = meaning(k, m, prev)
+    local said, completes = meaning(k, m, prev)
+    S.said[#S.said + 1] = said
     if #S.said > 8 then table.remove(S.said, 1) end
-    prev = k
+    prev = completes and '' or k
     S.keys = S.keys + 1
     vim.schedule(render)
   end, ns)
