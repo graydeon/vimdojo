@@ -1,0 +1,18 @@
+#!/bin/sh
+# vimdojo: learn vim by doing it in real nvim.
+#   vimdojo          lessons, resumes where you left off
+#   vimdojo drill    random drills, weighted toward what you are slow at
+#   vimdojo stats    how you are doing per drill
+#   vimdojo test     check every lesson and drill solution (headless)
+d=$(dirname "$(readlink -f "$0")")
+log=${XDG_STATE_HOME:-$HOME/.local/state}/vimdojo.log
+export DOJO_DIR="$d"
+case $1 in
+stats)
+	[ -f "$log" ] || { echo "no progress yet"; exit; }
+	awk '{ split($4,k,"="); split($5,p,"="); id=$2" "$3; n[id]++; r[id]+=k[2]/p[2] }
+	     END { for (i in n) printf "%-14s %4d done  %5.2fx par\n", i, n[i], r[i]/n[i] }' "$log" | sort
+	;;
+test) DOJO_MODE=test exec nvim --clean --headless -u "$d/dojo.lua" ;;
+*) DOJO_MODE=${1:-lessons} exec nvim --clean -u "$d/dojo.lua" ;;
+esac

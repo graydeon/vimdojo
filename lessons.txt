@@ -1,0 +1,380 @@
+# vimdojo lessons. Format:
+#   = id | Title          starts a lesson (ids unlock drills, keep them stable)
+#   plain lines           the tip shown at the top
+#   keys: ...             the par solution; par = how many keys it takes
+#   target: line col      cursor lessons: land here (1-based)
+#   cursor: line col      where the cursor starts (default 1 1)
+#   setup: ...            keys run before you start (not counted)
+#   --- start / --- goal  the text you get / the text you must make
+# ./vimdojo test checks every solution below.
+
+= b-l | Welcome! Move right with l
+The block on the left is your cursor. The right side tells you what to do.
+In vim, letter keys are commands, not typing. l (lowercase L) moves the cursor right.
+Do this: press l one time.
+keys: l
+target: 1 2
+--- start
+hello
+
+= b-l3 | Keep going right
+You can press a key again and again.
+Do this: press l until your cursor sits on the orange letter.
+keys: lll
+target: 1 4
+--- start
+hello
+
+= b-h | Left: h
+h is the key on the left, so it moves left.
+Do this: press h until you reach the orange letter.
+keys: hhhh
+cursor: 1 5
+target: 1 1
+--- start
+hello
+
+= b-j | Down: j
+j moves down one line. (j has a hook at the bottom, like a down arrow.)
+Do this: press j until you reach the orange letter.
+keys: jj
+target: 3 1
+--- start
+one
+two
+three
+
+= b-k | Up: k
+k moves up. Your right hand rests on h j k l: left, down, up, right.
+Do this: press k until you reach the orange letter.
+keys: kk
+cursor: 3 1
+target: 1 1
+--- start
+one
+two
+three
+
+= b-mix | All four together
+j and k move between lines. h and l move along a line.
+Do this: get to the orange letter.
+keys: jlll
+target: 2 4
+--- start
+cats
+dogs
+birds
+
+= b-x | Delete a letter: x
+x deletes the letter under the cursor, like crossing it out.
+The right side shows how the text should end up.
+Do this: move onto the extra a with l, then press x.
+keys: lx
+--- start
+caat
+--- goal
+cat
+
+= b-xx | Delete more: x x
+Each x deletes one letter. Press it again to keep deleting.
+Do this: move onto the first extra g, then press x until the word says dog.
+keys: llxx
+--- start
+doggg
+--- goal
+dog
+
+= b-i | Typing: i, then Esc
+To type text, press i first. That switches to INSERT mode: now letters type like normal.
+When you are done typing, press Esc. That goes back to NORMAL mode. Watch the MODE line below.
+Do this: press i, type hi, then press Esc.
+keys: ihi<Esc>
+--- start
+--- goal
+hi
+
+= b-i2 | Type in the middle
+i starts typing right before the cursor.
+Do this: move onto the c with l, press i, type big and a space, then press Esc.
+keys: llibig <Esc>
+--- start
+a cat
+--- goal
+a big cat
+
+= b-a | Type after: a
+a starts typing right after the cursor (a for "after").
+Do this: move to the last letter with l, press a, type t, then press Esc.
+keys: lat<Esc>
+--- start
+ca
+--- goal
+cat
+
+= b-u | Undo: u
+u undoes your last change. Whenever something goes wrong, press u. You can press it many times.
+A letter just got deleted by accident. Do this: press u.
+setup: x
+keys: u
+--- start
+hello
+--- goal
+hello
+
+= hjkl | Move with h j k l
+Vim has modes. You start in NORMAL mode, where keys move and edit instead of typing.
+h left, j down, k up, l right. Your fingers never leave the home row. (j looks like a down arrow.)
+keys: jjlllllll
+target: 3 8
+--- start
+the quick brown fox
+jumps over the lazy dog
+vim is a language for editing
+
+= counts | Counts: 6j beats jjjjjj
+Put a number before a motion to repeat it. The numbers on the left are relative:
+each one says how many lines away that line is, so the count is right there.
+keys: 7j4l
+target: 8 5
+--- start
+def greet(name):
+    message = "hello " + name
+    print(message)
+    return message
+
+
+def main():
+    greet("gray")
+
+= words | Words: w
+w jumps to the start of the next word. Punctuation like ( and , counts as its own word.
+W (capital) jumps by space-separated WORDs and skips the punctuation.
+keys: 6w
+target: 1 31
+--- start
+result = compute_total(items, tax_rate) + shipping_fee
+
+= back | Back and end: b e
+b jumps back to the start of a word, e jumps forward to the end of one.
+The cursor starts at the end of the line. Go back to "items".
+keys: 6b
+cursor: 1 54
+target: 1 24
+--- start
+result = compute_total(items, tax_rate) + shipping_fee
+
+= find | Find on a line: f t ; ,
+f then a character jumps to the next one on the line. t stops just before it.
+; repeats the last f/t, and , repeats it backwards. This is the fastest way across a line.
+Land on the a of "active".
+keys: fa;;
+target: 1 27
+--- start
+if user.is_admin and user.active: grant(user, "root")
+
+= lines | Line jumps: 0 ^ $ gg G
+0 start of line, ^ first non-blank, $ end of line.
+gg first line, G last line, 12G line 12.
+keys: G$
+cursor: 2 5
+target: 4 17
+--- start
+def area(w, h):
+    return w * h
+
+print(area(3, 4))
+
+= x | Delete a character: x
+x deletes the character under the cursor. Your edits are compared with the goal on the right;
+red/blue highlights show which lines still differ.
+keys: xflx
+--- start
+pprint("helllo")
+--- goal
+print("hello")
+
+= replace | Replace one character: r
+r then a character overwrites the one under the cursor, and you stay in normal mode.
+keys: f<r>
+--- start
+if count < 10:
+--- goal
+if count > 10:
+
+= insert | Insert mode: i a Esc
+i starts typing before the cursor, a after it. Esc goes back to normal mode.
+Get used to hitting Esc after every bit of typing (many people remap Caps Lock to Esc).
+keys: f(la,<Esc>
+--- start
+def add(a b):
+--- goal
+def add(a, b):
+
+= IA | Line ends: I A
+I inserts at the start of the line (after the indent), A appends at the end.
+You do not need to move to the end first.
+keys: A;<Esc>jIlet <Esc>A;<Esc>
+--- start
+let x = 1
+y = 2
+--- goal
+let x = 1;
+let y = 2;
+
+= o | New lines: o O
+o opens a new line below and puts you in insert mode. O opens one above.
+The new line keeps the indent of the one you were on.
+keys: jOsetup()<Esc>jocleanup()<Esc>
+--- start
+def main():
+    run()
+--- goal
+def main():
+    setup()
+    run()
+    cleanup()
+
+= undo | Undo and redo: u Ctrl-r
+u undoes the last change. Ctrl-r redoes it. Undo is never more than one key away, so experiment.
+A line just got deleted. Bring it back.
+setup: jdd
+keys: u
+--- start
+host = "localhost"
+port = 8080
+debug = False
+--- goal
+host = "localhost"
+port = 8080
+debug = False
+
+= dd | Delete lines: dd
+dd deletes the whole line. 3dd deletes three. Deleted text is saved, so you can paste it later.
+keys: 2j3dd
+--- start
+import os
+import sys
+DEBUG = True
+print("debug 1")
+print("debug 2")
+def main():
+--- goal
+import os
+import sys
+def main():
+
+= dw | The grammar: d + motion
+Vim commands are sentences: operator + motion. d is "delete", so
+dw deletes a word, d$ to the end of the line (same as D), dt) up to the ), d3w three words.
+Every motion you learned now works with every operator.
+keys: wdwjf*;hd$
+--- start
+return the the value
+total = price * quantity * 1.0  # fix later
+--- goal
+return the value
+total = price * quantity
+
+= cw | Change: c
+c is delete-then-insert. cw changes a word, c$ (or C) to the end of the line, cc the whole line.
+keys: wcwdouble<Esc>jf*C+ x<Esc>
+--- start
+def calc(x):
+    return x * 2
+--- goal
+def double(x):
+    return x + x
+
+= textobj | Text objects: iw i( i" a(
+After an operator, i means "inside" and a means "around": diw deletes a word wherever the cursor is in it,
+di( empties the parentheses, ci" rewrites a string, da( deletes the parentheses too.
+ci" even finds the next string on the line by itself.
+keys: ci"world<Esc>f(di(
+--- start
+greet("gray", times(3, 4))
+--- goal
+greet("world", times())
+
+= yank | Copy and paste: y p P
+y is the copy operator (yank). yy copies a line, yiw a word. p pastes after the cursor, P before.
+keys: yypci"beta<Esc>
+--- start
+server = "alpha"
+--- goal
+server = "alpha"
+server = "beta"
+
+= swap | Delete is cut: ddp
+Everything you delete goes to the same register p pastes from. So dd then p moves a line down.
+keys: jddp
+--- start
+def sum2(a, b):
+    return total
+    total = a + b
+--- goal
+def sum2(a, b):
+    total = a + b
+    return total
+
+= visual | Visual mode: v V and >
+v starts selecting characters, V whole lines. Move to grow the selection, then hit an operator.
+> indents, < dedents (>> and << do one line without visual mode).
+keys: jVj>
+--- start
+for item in items:
+print(item)
+count += 1
+done()
+--- goal
+for item in items:
+    print(item)
+    count += 1
+done()
+
+= search | Search: / n *
+/word then Enter jumps to the next match. n goes to the next one, N back. ? searches backwards.
+* searches for the word under the cursor. Find the second "token".
+keys: /token<CR>n
+target: 10 13
+--- start
+def login(user, password):
+    session = create_session(user)
+    session.token = sign(user.id)
+    return session
+
+def refresh(session):
+    return sign(session.user.id)
+
+def logout(session):
+    session.token = None
+
+= dot | Repeat: .
+The dot repeats your last change. Make a change once, move, press . and it happens again.
+This is why vim people like operators: one change, repeated anywhere.
+keys: ci"blue<Esc>j.j.
+--- start
+color = "red"
+border = "red"
+shadow = "red"
+--- goal
+color = "blue"
+border = "blue"
+shadow = "blue"
+
+= case | Case: ~ gU gu
+~ flips the case of one character. gU is the uppercase operator, gu lowercase:
+gUiw uppercases a word, gUU the whole line.
+keys: wgUiw
+--- start
+const api_key = getenv("api_key")
+--- goal
+const API_KEY = getenv("api_key")
+
+= join | Join lines: J
+J joins the next line onto this one with a single space. 3J joins three lines.
+keys: J
+--- start
+values = [1, 2,
+    3, 4]
+--- goal
+values = [1, 2, 3, 4]

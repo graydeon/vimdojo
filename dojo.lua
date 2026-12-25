@@ -1,0 +1,662 @@
+-- vimdojo: learn vim inside real nvim. Started by ./vimdojo, not directly.
+-- Left pane: your buffer. Right pane: the goal. Top: the lesson and your key count.
+local api = vim.api
+local dir = os.getenv('DOJO_DIR') or '.'
+local mode = os.getenv('DOJO_MODE') or 'lessons'
+local statedir = (os.getenv('XDG_STATE_HOME') or (os.getenv('HOME') .. '/.local/state'))
+local logfile = statedir .. '/vimdojo.log'
+local ns = api.nvim_create_namespace('dojo')
+math.randomseed(os.time())
+
+local function tc(s) return api.nvim_replace_termcodes(s, true, false, true) end
+local function par(keys) return #tc(keys) end -- one byte per key for the keys we use
+
+local function same(a, b)
+  if #a ~= #b then return false end
+  for i = 1, #a do
+    if a[i]:gsub('%s+$', '') ~= b[i]:gsub('%s+$', '') then return false end
+  end
+  return true
+end
+
+-- lessons.txt: "= id | Title", tip lines, key: value fields, then "--- start" / "--- goal" blocks.
+local function load_lessons()
+  local L, cur, sec = {}, nil, nil
+  for line in io.lines(dir .. '/lessons.txt') do
+    local id, title = line:match('^= (%S+) | (.+)$')
+    if id then
+      cur, sec = { kind = 'lesson', id = id, title = title, tip = {}, start = {} }, nil
+      L[#L + 1] = cur
+    elseif cur then
+      local s = line:match('^%-%-%- (%a+)$')
+      local k, v = line:match('^(%a+): (.*)$')
+      if s then
+        sec = s
+        cur[s] = cur[s] or {}
+      elseif sec then
+        table.insert(cur[sec], line)
+      elseif k == 'target' or k == 'cursor' then
+        local r, c = v:match('(%d+) (%d+)')
+        cur[k] = { tonumber(r), tonumber(c) - 1 }
+      elseif k == 'keys' or k == 'setup' then
+        cur[k] = v
+      elseif line ~= '' then
+        table.insert(cur.tip, line)
+      end
+    end
+  end
+  for _, l in ipairs(L) do
+    for _, s in ipairs({ l.start, l.goal or {} }) do
+      while s[#s] == '' do s[#s] = nil end
+    end
+    l.par = par(l.keys)
+  end
+  return L
+end
+local LESSONS = load_lessons()
+
+---------------------------------------------------------------- drills
+local SNIPPETS = {
+  {
+    'def load_config(path):',
+    '    with open(path) as f:',
+    '        data = json.load(f)',
+    '    if "name" not in data:',
+    '        raise ValueError("missing name")',
+    '    return data',
+  },
+  {
+    'class Player:',
+    '    def __init__(self, name, speed):',
+    '        self.name = name',
+    '        self.speed = speed',
+    '        self.score = 0',
+    '',
+    '    def move(self, dx, dy):',
+    '        self.x += dx * self.speed',
+  },
+  {
+    'for user in users:',
+    '    if user.active and user.age > 18:',
+    '        send_email(user.email, "welcome")',
+    '    else:',
+    '        skipped.append(user)',
+    'print("sent", len(users) - len(skipped))',
+  },
+  {
+    'import os',
+    'import sys',
+    '',
+    'def main():',
+    '    args = sys.argv[1:]',
+    '    target = os.path.join("build", args[0])',
+    '    print("writing to", target)',
+    '    return 0',
+  },
+  {
+    'const total = items.reduce((sum, item) => sum + item.price, 0);',
+    'const tax = total * 0.08;',
+    'console.log("total:", total + tax);',
+    'if (total > 100) {',
+    '  applyDiscount(cart, "SAVE10");',
+    '}',
+  },
+  {
+    'async function fetchUser(id) {',
+    '  const res = await fetch(`/api/users/${id}`);',
+    '  if (!res.ok) {',
+    '    throw new Error("not found");',
+    '  }',
+    '  return res.json();',
+    '}',
+  },
+}
+local NAMES = { 'amount', 'value', 'count', 'result', 'entry', 'item_id', 'record' }
+local TAGS = { '# checked', '# TODO', '// fixme' }
+local JUNK = { 'print("debug")', 'breakpoint()', '# old code', 'x = 0  # temp' }
+
+local function pick(t) return t[math.random(#t)] end
+local function copy(t) return { unpack(t) } end
+local function indent(s) return s:match('^%s*') end
+-- keys to go from line 1 down to line k
+local function down(k)
+  if k == 1 then return '' end
+  return k == 2 and 'j' or (k - 1) .. 'j'
+end
+-- keys to go from column 0 to col with f{char} ;;;
+local function across(line, col)
+  if col == 0 then return '' end
+  local c, n = line:sub(col + 1, col + 1), 0
+  for i = 2, col do
+    if line:sub(i, i) == c then n = n + 1 end
+  end
+  return 'f' .. (c == '<' and '<lt>' or c) .. (';'):rep(n)
+end
+local function nonblank(lines)
+  local r = {}
+  for i, l in ipairs(lines) do
+    if l:find('%S') then r[#r + 1] = i end
+  end
+  return r
+end
+-- a random word (3+ chars, starts at a word boundary): line index, 0-based col, word
+local function word(lines)
+  local all = {}
+  for i, l in ipairs(lines) do
+    for s, w in l:gmatch('()([%a_][%w_]*)') do
+      if #w >= 3 and not l:sub(s - 1, s - 1):match('[%w_]') then all[#all + 1] = { i, s - 1, w } end
+    end
+  end
+  local p = pick(all)
+  return p[1], p[2], p[3]
+end
+local function upto(l, col) return l:sub(1, col) end
+local function from(l, col) return l:sub(col + 1) end
+
+-- each make(lines) edits a copy of a snippet and returns instruction, start, goal, keys
+-- needs = the lesson id that unlocks it. target drills return a {row, col} instead of goal.
+local DRILLS = {
+  { id = 'jump', needs = 'find', make = function(s)
+    local k, c, w = word(s)
+    return ('Land on "%s", line %d.'):format(w, k), s, { k, c }, down(k) .. across(s[k], c)
+  end },
+  { id = 'x', needs = 'x', make = function(s)
+    local k, c, w = word(s)
+    c = c + math.random(#w - 1)
+    local st = copy(s)
+    st[k] = upto(s[k], c + 1) .. from(s[k], c)
+    return ('Line %d has a doubled letter. Delete it with x.'):format(k), st, s, down(k) .. across(st[k], c) .. 'x'
+  end },
+  { id = 'r', needs = 'replace', make = function(s)
+    local k, c, w = word(s)
+    c = c + math.random(#w - 1)
+    local orig = s[k]:sub(c + 1, c + 1)
+    if not orig:match('%a') then return end
+    local bad = orig == 'q' and 'z' or 'q'
+    local st = copy(s)
+    st[k] = upto(s[k], c) .. bad .. from(s[k], c + 1)
+    return ('Line %d has a typo (%s). Fix it with r.'):format(k, bad), st, s, down(k) .. across(st[k], c) .. 'r' .. orig
+  end },
+  { id = 'A', needs = 'IA', make = function(s)
+    local k, t = pick(nonblank(s)), pick(TAGS)
+    local g = copy(s)
+    g[k] = s[k] .. '  ' .. t
+    return ('Append "  %s" to line %d.'):format(t, k), s, g, down(k) .. 'A  ' .. t .. '<Esc>'
+  end },
+  { id = 'o', needs = 'o', make = function(s)
+    local k = pick(nonblank(s))
+    local g = copy(s)
+    table.insert(g, k + 1, indent(s[k]) .. 'log(x)')
+    return ('Open a new line below line %d with log(x).'):format(k), s, g, down(k) .. 'olog(x)<Esc>'
+  end },
+  { id = 'dd', needs = 'dd', make = function(s)
+    local k = math.random(2, #s)
+    local st = copy(s)
+    table.insert(st, k, indent(s[k - 1]) .. pick(JUNK))
+    return ('Delete line %d.'):format(k), st, s, down(k) .. 'dd'
+  end },
+  { id = 'dw', needs = 'dw', make = function(s)
+    local k, c, w = word(s)
+    local g = copy(s)
+    g[k] = upto(s[k], c) .. from(s[k], c + #w):gsub('^%s+', '')
+    return ('Delete the word "%s" on line %d.'):format(w, k), s, g, down(k) .. across(s[k], c) .. 'dw'
+  end },
+  { id = 'cw', needs = 'cw', make = function(s)
+    local k, c, w = word(s)
+    local n = pick(NAMES)
+    if n == w then return end
+    local g = copy(s)
+    g[k] = upto(s[k], c) .. n .. from(s[k], c + #w)
+    return ('Rename "%s" to "%s" on line %d.'):format(w, n, k), s, g, down(k) .. across(s[k], c) .. 'cw' .. n .. '<Esc>'
+  end },
+  { id = 'di(', needs = 'textobj', make = function(s)
+    local cands = {}
+    for i, l in ipairs(s) do
+      local a, b = l:find('%b()')
+      if a and b > a + 1 then cands[#cands + 1] = { i, a, b } end
+    end
+    if #cands == 0 then return end
+    local k, a, b = unpack(pick(cands))
+    local g = copy(s)
+    g[k] = upto(s[k], a) .. from(s[k], b - 1)
+    return ('Empty the first (...) on line %d.'):format(k), s, g, down(k) .. across(s[k], a - 1) .. 'di('
+  end },
+  { id = 'ci"', needs = 'textobj', make = function(s)
+    local cands = {}
+    for i, l in ipairs(s) do
+      if l:find('"[^"]*"') then cands[#cands + 1] = i end
+    end
+    if #cands == 0 then return end
+    local k, n = pick(cands), pick(NAMES)
+    local g = copy(s)
+    g[k] = s[k]:gsub('"[^"]*"', '"' .. n .. '"', 1)
+    return ('Change the first string on line %d to "%s".'):format(k, n), s, g, down(k) .. 'ci"' .. n .. '<Esc>'
+  end },
+  { id = 'yyp', needs = 'yank', make = function(s)
+    local k = pick(nonblank(s))
+    local g = copy(s)
+    table.insert(g, k, s[k])
+    return ('Duplicate line %d.'):format(k), s, g, down(k) .. 'yyp'
+  end },
+  { id = 'ddp', needs = 'swap', make = function(s)
+    local k = math.random(#s - 1)
+    if s[k] == s[k + 1] then return end
+    local st = copy(s)
+    st[k], st[k + 1] = s[k + 1], s[k]
+    return ('Lines %d and %d are in the wrong order. Swap them.'):format(k, k + 1), st, s, down(k) .. 'ddp'
+  end },
+  { id = '>>', needs = 'visual', make = function(s)
+    local k = pick(nonblank(s))
+    local g = copy(s)
+    g[k] = '    ' .. s[k]
+    return ('Indent line %d one level (>>).'):format(k), s, g, down(k) .. '>>'
+  end },
+  { id = 'gU', needs = 'case', make = function(s)
+    local k, c, w = word(s)
+    local g = copy(s)
+    g[k] = upto(s[k], c) .. w:upper() .. from(s[k], c + #w)
+    return ('Make "%s" on line %d UPPERCASE.'):format(w, k), s, g, down(k) .. across(s[k], c) .. 'gUiw'
+  end },
+  { id = 'J', needs = 'join', make = function(s)
+    local cands = {}
+    for i, l in ipairs(s) do
+      local ind = #indent(l)
+      for p in l:gmatch('() ') do
+        if p - 1 > ind and l:sub(p - 1, p - 1) ~= ' ' and l:sub(p + 1, p + 1):match('[%w_"]') then
+          cands[#cands + 1] = { i, p }
+        end
+      end
+    end
+    local k, p = unpack(pick(cands))
+    local st = copy(s)
+    st[k] = s[k]:sub(1, p - 1)
+    table.insert(st, k + 1, indent(s[k]) .. '    ' .. s[k]:sub(p + 1))
+    return ('Line %d was split in two. Join it back.'):format(k), st, s, down(k) .. 'J'
+  end },
+}
+
+local function make_drill(d)
+  for _ = 1, 50 do
+    local ok, instr, start, goal, keys = pcall(d.make, copy(pick(SNIPPETS)))
+    if ok and instr then
+      local t = { kind = 'drill', id = d.id, title = d.id, tip = { instr }, start = start, keys = keys, par = par(keys) }
+      if type(goal[1]) == 'number' then t.target = goal else t.goal = goal end
+      return t
+    end
+  end
+end
+
+---------------------------------------------------------------- progress log
+-- one line per finished task: time kind id keys=N par=N secs=N hint=0|1
+local function progress()
+  local passed, best, ratios = {}, {}, {}
+  local f = io.open(logfile)
+  if not f then return passed, best, ratios end
+  for l in f:lines() do
+    local kind, id, k, p = l:match('^%S+ (%a+) (%S+) keys=(%d+) par=(%d+)')
+    if kind == 'lesson' then
+      passed[id] = true
+      best[id] = math.min(best[id] or 1e9, tonumber(k))
+    elseif kind == 'drill' then
+      ratios[id] = ratios[id] or {}
+      table.insert(ratios[id], tonumber(k) / tonumber(p))
+    end
+  end
+  f:close()
+  return passed, best, ratios
+end
+
+-- drills you are slow at come up more often
+local function weight(r)
+  if not r then return 3 end
+  local sum, n = 0, 0
+  for i = math.max(1, #r - 4), #r do
+    sum, n = sum + r[i], n + 1
+  end
+  local avg = sum / n
+  return math.max(0.5, math.min(6, avg * avg))
+end
+
+---------------------------------------------------------------- test mode
+local function set_options()
+  local o = vim.o
+  o.shiftwidth, o.expandtab, o.autoindent = 4, true, true
+  o.mouse, o.showcmd, o.ruler, o.laststatus = '', true, true, 0
+  o.diffopt = 'internal,filler,context:9999'
+  o.shortmess = o.shortmess .. 'I'
+  o.termguicolors = true
+end
+
+local function run_test(t)
+  local b = api.nvim_create_buf(false, true)
+  api.nvim_set_current_buf(b)
+  api.nvim_buf_set_lines(b, 0, -1, false, t.start)
+  api.nvim_win_set_cursor(0, t.cursor and { t.cursor[1], t.cursor[2] } or { 1, 0 })
+  if t.setup then api.nvim_feedkeys(tc(t.setup), 'xt', false) end
+  api.nvim_feedkeys(tc(t.keys), 'xt', false)
+  local lines, c = api.nvim_buf_get_lines(b, 0, -1, false), api.nvim_win_get_cursor(0)
+  api.nvim_buf_delete(b, { force = true })
+  if t.target then
+    if c[1] ~= t.target[1] or c[2] ~= t.target[2] then return ('cursor ended at %d %d'):format(c[1], c[2] + 1) end
+  elseif not same(lines, t.goal) then
+    return 'got:\n    ' .. table.concat(lines, '\n    ')
+  end
+end
+
+local function test()
+  set_options()
+  local fails, n = 0, 0
+  local function check(name, t)
+    n = n + 1
+    local err = run_test(t)
+    if err then
+      fails = fails + 1
+      io.stdout:write(('FAIL %s  keys=%s  %s\n'):format(name, t.keys, err))
+    end
+  end
+  for i, l in ipairs(LESSONS) do check(('lesson %d %s'):format(i, l.id), l) end
+  for _, d in ipairs(DRILLS) do
+    for _ = 1, 40 do check('drill ' .. d.id, make_drill(d)) end
+  end
+  io.stdout:write(('%d/%d passed\n'):format(n - fails, n))
+  vim.cmd(fails > 0 and 'cquit' or 'qa!')
+end
+
+---------------------------------------------------------------- the dojo
+-- what each key you press means, shown live under the lesson
+local MEANS = {
+  h = 'left', j = 'down', k = 'up', l = 'right', w = 'next word', b = 'back a word', e = 'end of word',
+  W = 'next WORD', B = 'back a WORD', ['0'] = 'line start', ['^'] = 'first letter', ['$'] = 'line end',
+  G = 'last line', g = '(g + next key)', x = 'delete letter', r = 'replace with next key', i = 'start typing (before cursor)',
+  a = 'start typing (after cursor)', I = 'type at line start', A = 'type at line end', o = 'new line below', O = 'new line above',
+  u = 'undo', ['\18'] = 'redo', d = 'delete... what?', c = 'change... what?', y = 'copy... what?',
+  p = 'paste after', P = 'paste before', v = 'select', V = 'select lines', ['>'] = 'indent', ['<'] = 'unindent',
+  J = 'join lines', ['.'] = 'repeat last change', ['/'] = 'search', n = 'next match', N = 'previous match',
+  f = 'find letter...', t = 'till letter...', F = 'find back...', T = 'till back...', [';'] = 'find again',
+  [','] = 'find again backwards', ['~'] = 'flip case', U = 'undo line', s = 'replace letter, type',
+  S = 'replace line, type', C = 'change to line end', D = 'delete to line end', ['*'] = 'search this word',
+  ['%'] = 'matching bracket', ['\27'] = 'Esc: back to NORMAL', ['\r'] = 'Enter',
+}
+local function meaning(k, m, prev)
+  local key = ({ ['\27'] = 'Esc', ['\r'] = 'Enter', [' '] = 'Space', ['\18'] = 'Ctrl-r' })[k]
+    or (k:byte() and k:byte() < 32 and '^' .. string.char(k:byte() + 64)) or (k:find('^\128') and '<key>') or k
+  if m:sub(1, 1) == 'i' or m:sub(1, 1) == 'R' or (m:sub(1, 1) == 'c' and k ~= '\27') then
+    return k == '\27' and 'Esc (back to NORMAL)' or key == 'Space' and '(space)' or ('"' .. key .. '"')
+  end
+  if prev:match('^[fFtTr]$') and m:sub(1, 2) ~= 'no' or prev:match('^[fFtT]$') then
+    return key .. ' (that letter)'
+  end
+  if m:sub(1, 2) == 'no' or prev:match('^[dcy]$') then
+    if k == prev then return key .. ' (the whole line)' end
+    if k == 'i' then return 'i (inside...)' end
+    if k == 'a' then return 'a (around...)' end
+  end
+  if k:match('^%d$') and (k ~= '0' or prev:match('^%d$')) then return key .. ' (count: do it ' .. k .. ' times)' end
+  return key .. (MEANS[k] and (' = ' .. MEANS[k]) or '')
+end
+
+local W, B = {}, {}
+local S = { keys = 0 }
+
+local function put(b, lines)
+  vim.bo[b].modifiable = true
+  api.nvim_buf_set_lines(b, 0, -1, false, lines)
+  vim.bo[b].modifiable = false
+end
+
+-- keys as a person would say them: ihi<Esc> -> ihi Esc
+local function pretty(keys)
+  return (keys:gsub('<Esc>', ' Esc '):gsub('<CR>', ' Enter '):gsub('<lt>', '<'):gsub('%s+$', ''))
+end
+
+local MODES = {
+  n = 'NORMAL    keys are commands (they move and edit)',
+  i = 'INSERT    keys type text. Press Esc when you are done typing',
+  v = 'VISUAL    selecting. Press an action (d, y, >) or Esc to cancel',
+  o = 'WAITING   that key needs a target: w (word), $ (to line end), the same key again (line)',
+  c = 'COMMAND   typing a : command. Enter runs it, Esc cancels',
+  R = 'REPLACE   typing over text. Esc to stop',
+}
+local function mode_line()
+  local m = api.nvim_get_mode().mode
+  local key = m:sub(1, 2) == 'no' and 'o' or (m:match('^[vV\22]') and 'v') or m:sub(1, 1)
+  return 'MODE: ' .. (MODES[key] or m)
+end
+
+local function render()
+  local t = S.task
+  local head = t.kind == 'lesson' and ('Lesson %d of %d:  %s'):format(S.li, #LESSONS, t.title)
+    or ('Drill: %s'):format(t.title)
+  local lines = { head, '' }
+  for _, l in ipairs(t.tip) do lines[#lines + 1] = l end
+  lines[#lines + 1] = ''
+  lines[#lines + 1] = mode_line()
+  lines[#lines + 1] = 'You typed: ' .. (#S.said > 0 and table.concat(S.said, '  |  ') or '(nothing yet)')
+  local status = #lines + 1
+  if S.done then
+    lines[status] = S.result
+  else
+    if S.keys >= 2 * t.par + 2 then S.hinted = true end -- stuck: just show the answer
+    lines[status] = S.hinted and ('Answer: ' .. pretty(t.keys) .. '      (press u to undo, or :R and Enter to start over)')
+      or ('Keys used: %d (best possible: %d)      Made a mistake? press u      Quit: type :q then Enter'):format(S.keys, t.par)
+  end
+  lines[#lines + 1] = 'More: :H answer   :R start over   :S skip   :L list lessons   :D drills'
+  put(B.tip, lines)
+  api.nvim_buf_add_highlight(B.tip, ns, 'Title', 0, 0, -1)
+  api.nvim_buf_add_highlight(B.tip, ns, 'DojoMode', #lines - 4, 0, -1)
+  api.nvim_buf_add_highlight(B.tip, ns, S.done and 'DojoDone' or S.hinted and 'WarningMsg' or 'Normal', status - 1, 0, -1)
+  api.nvim_buf_add_highlight(B.tip, ns, 'Comment', #lines - 1, 0, -1)
+  api.nvim_win_set_height(W.tip, #lines)
+end
+
+local function load_task(t)
+  S.task, S.done, S.hinted, S.counting, S.said = t, false, false, false, {}
+  vim.cmd('diffoff!')
+  local b = B.work
+  vim.bo[b].modifiable = true
+  local ul = vim.o.undolevels
+  vim.o.undolevels = -1 -- the reset is not undoable
+  api.nvim_buf_set_lines(b, 0, -1, false, t.start)
+  vim.o.undolevels = ul
+  vim.bo[b].modified = false
+  api.nvim_buf_clear_namespace(b, ns, 0, -1)
+  api.nvim_set_current_win(W.work)
+  vim.cmd('stopinsert')
+  api.nvim_win_set_cursor(W.work, t.cursor and { t.cursor[1], t.cursor[2] } or { 1, 0 })
+  if t.target then
+    vim.wo[W.goal].number = false
+    put(B.goal, { 'Put the cursor on the', 'orange character.' })
+    api.nvim_buf_set_extmark(b, ns, t.target[1] - 1, t.target[2],
+      { end_col = t.target[2] + 1, hl_group = 'DojoTarget', priority = 200 })
+    vim.bo[b].modifiable = false
+  else
+    vim.wo[W.goal].number = true
+    put(B.goal, t.goal)
+    for _, w in ipairs({ W.work, W.goal }) do
+      api.nvim_win_call(w, function() vim.cmd('diffthis') end)
+      vim.wo[w].foldenable = false
+    end
+  end
+  if t.setup then api.nvim_feedkeys(tc(t.setup), 'xt', false) end
+  S.keys, S.t0, S.counting = 0, vim.loop.hrtime(), true
+  render()
+end
+
+local function finish()
+  local t = S.task
+  S.done = true
+  local secs = math.floor((vim.loop.hrtime() - S.t0) / 1e9)
+  vim.fn.mkdir(statedir, 'p')
+  local f = io.open(logfile, 'a')
+  f:write(('%s %s %s keys=%d par=%d secs=%d hint=%d\n'):format(os.date('%Y-%m-%dT%H:%M:%S'), t.kind, t.id,
+    S.keys, t.par, secs, S.hinted and 1 or 0))
+  f:close()
+  local verdict = S.keys <= t.par and 'That is the best possible.'
+    or ('It can be done in %d: %s'):format(t.par, pretty(t.keys))
+  S.result = ('Done! %d key%s. %s      Press Enter for the next one.'):format(S.keys, S.keys == 1 and '' or 's', verdict)
+  render()
+end
+
+local function check()
+  local t = S.task
+  if S.done or not t then return end
+  local ok
+  if t.target then
+    local c = api.nvim_win_get_cursor(W.work)
+    ok = c[1] == t.target[1] and c[2] == t.target[2]
+  else
+    vim.cmd('diffupdate')
+    ok = same(api.nvim_buf_get_lines(B.work, 0, -1, false), t.goal)
+  end
+  if ok then finish() end
+end
+
+local function goto_lesson(i)
+  S.mode, S.li = 'lessons', i
+  load_task(LESSONS[i])
+end
+
+local function new_drill()
+  local passed, _, ratios = progress()
+  local pool, total = {}, 0
+  for _, d in ipairs(DRILLS) do
+    if passed[d.needs] and (not S.filter or d.id == S.filter) then
+      local w = weight(ratios[d.id])
+      pool[#pool + 1], total = { d, w }, total + w
+    end
+  end
+  if #pool == 0 then
+    api.nvim_echo({ { 'No drills unlocked yet' .. (S.filter and (' for ' .. S.filter) or '') .. '. Finish more lessons first.', 'WarningMsg' } }, false, {})
+    S.filter = nil
+    return
+  end
+  local r = math.random() * total
+  for _, p in ipairs(pool) do
+    r = r - p[2]
+    if r <= 0 then return load_task(make_drill(p[1])) end
+  end
+  load_task(make_drill(pool[#pool][1]))
+end
+
+local function next_task()
+  if S.mode == 'drill' then return new_drill() end
+  if S.li < #LESSONS then return goto_lesson(S.li + 1) end
+  api.nvim_echo({ { 'All lessons done. Drills from here on.', 'DojoDone' } }, false, {})
+  S.mode = 'drill'
+  new_drill()
+end
+
+local function list()
+  local passed, best = progress()
+  local chunks = {}
+  for i, l in ipairs(LESSONS) do
+    local mark = best[l.id] and best[l.id] <= l.par and 'par ' or passed[l.id] and 'done' or '    '
+    chunks[#chunks + 1] = { ('%2d  %s  %-8s %s\n'):format(i, mark, l.id, l.title), passed[l.id] and 'DojoDone' or 'Normal' }
+  end
+  chunks[#chunks + 1] = { ':L <number> opens a lesson.  Drills: :D, or :D <name> for one kind.' }
+  api.nvim_echo(chunks, false, {})
+end
+
+local function start()
+  set_options()
+  api.nvim_set_hl(0, 'DojoTarget', { bg = '#ff8800', fg = '#000000', bold = true })
+  api.nvim_set_hl(0, 'DojoMode', { fg = '#5fafff', bold = true })
+  api.nvim_set_hl(0, 'DojoDone', { fg = '#5fd75f', bold = true })
+
+  local blank = api.nvim_get_current_buf()
+  B.work = api.nvim_create_buf(false, false)
+  api.nvim_buf_set_name(B.work, 'dojo://work')
+  vim.bo[B.work].buftype, vim.bo[B.work].swapfile = 'acwrite', false
+  W.work = api.nvim_get_current_win()
+  api.nvim_win_set_buf(W.work, B.work)
+  api.nvim_buf_delete(blank, { force = true })
+  for _, n in ipairs({ 'tip', 'goal' }) do
+    B[n] = api.nvim_create_buf(false, true)
+  end
+  vim.cmd('topleft split')
+  W.tip = api.nvim_get_current_win()
+  api.nvim_win_set_buf(W.tip, B.tip)
+  api.nvim_set_current_win(W.work)
+  vim.cmd('rightbelow vsplit')
+  W.goal = api.nvim_get_current_win()
+  api.nvim_win_set_buf(W.goal, B.goal)
+  api.nvim_set_current_win(W.work)
+
+  vim.wo[W.work].number, vim.wo[W.work].relativenumber, vim.wo[W.work].cursorline = true, true, true
+  vim.wo[W.work].winbar = '%#Title# YOUR BUFFER  %#Comment#(line numbers count away from the cursor)'
+  vim.wo[W.goal].number, vim.wo[W.goal].winbar = true, '%#Title# GOAL'
+  vim.wo[W.tip].wrap, vim.wo[W.tip].linebreak, vim.wo[W.tip].winfixheight = true, true, true
+  vim.wo[W.tip].statusline = '%#WinSeparator#%{repeat("─", winwidth(0))}'
+
+  -- count every key typed in your buffer, except : commands.
+  -- nvim 0.9 also reports the keys some commands replay (x runs dl, . reruns your change),
+  -- so after one of those, ignore keys until nvim is idle again.
+  local REPLAYS = { x = 1, X = 1, D = 1, C = 1, s = 1, S = 1, Y = 1, ['.'] = 1, ['&'] = 1 }
+  local mute, prev = false, ''
+  vim.on_key(function(k)
+    if not S.counting or S.done or mute or api.nvim_get_current_win() ~= W.work then return end
+    local m = api.nvim_get_mode().mode
+    if (m:sub(1, 1) == 'c' and vim.fn.getcmdtype() == ':') or (k == ':' and m == 'n') then return end
+    if m == 'n' and (REPLAYS[k] or prev == '@') then
+      mute = true
+      vim.schedule(function() mute = false end)
+    end
+    S.said[#S.said + 1] = meaning(k, m, prev)
+    if #S.said > 8 then table.remove(S.said, 1) end
+    prev = k
+    S.keys = S.keys + 1
+    vim.schedule(render)
+  end, ns)
+
+  local au = api.nvim_create_autocmd
+  au('ModeChanged', { callback = function() if S.task then vim.schedule(render) end end })
+  au({ 'TextChanged', 'InsertLeave', 'CursorMoved' }, { buffer = B.work, callback = check })
+  au('BufWriteCmd', { buffer = B.work, callback = function()
+    vim.bo[B.work].modified = false
+    check()
+  end })
+  au('QuitPre', { callback = function()
+    S.quitting = true
+    vim.bo[B.work].modified = false
+    vim.cmd('qa!')
+  end })
+  au('WinEnter', { callback = function()
+    if S.quitting or api.nvim_get_current_win() == W.work then return end
+    vim.schedule(function()
+      if api.nvim_win_is_valid(W.work) then api.nvim_set_current_win(W.work) end
+    end)
+  end })
+  pcall(vim.keymap.del, 'n', 'Y') -- plain vim Y (yank line), as the lessons teach
+  for _, k in ipairs({ '<Up>', '<Down>', '<Left>', '<Right>' }) do
+    vim.keymap.set({ 'n', 'i', 'v' }, k, function()
+      api.nvim_echo({ { 'Arrows are off. Use h j k l (Esc first if you are typing).', 'WarningMsg' } }, false, {})
+    end)
+  end
+  vim.keymap.set('n', '<CR>', function() return S.done and '<Cmd>S<CR>' or '<CR>' end, { expr = true })
+
+  local cmd = api.nvim_create_user_command
+  cmd('S', next_task, {})
+  cmd('R', function() load_task(S.task) end, {})
+  cmd('H', function() S.hinted = true; render() end, {})
+  cmd('L', function(o)
+    local i = tonumber(o.args)
+    if i and LESSONS[i] then goto_lesson(i) else list() end
+  end, { nargs = '?' })
+  cmd('D', function(o)
+    S.mode, S.filter = 'drill', o.args ~= '' and o.args or nil
+    new_drill()
+  end, { nargs = '?' })
+
+  local passed = progress()
+  for i, l in ipairs(LESSONS) do
+    if not passed[l.id] then
+      if mode == 'drill' then break end
+      return goto_lesson(i)
+    end
+  end
+  S.mode, S.li = 'drill', #LESSONS
+  new_drill()
+  if not S.task then goto_lesson(1) end
+end
+
+api.nvim_create_autocmd('VimEnter', { once = true, callback = mode == 'test' and test or start })
