@@ -424,6 +424,14 @@ local function mode_line()
   return 'MODE: ' .. (MODES[key] or m)
 end
 
+-- rows the panel needs once long lines wrap
+local function tip_rows(lines)
+  if api.nvim_win_text_height then return api.nvim_win_text_height(W.tip, {}).all end
+  local n, width = 0, api.nvim_win_get_width(W.tip) - 10 -- nvim 0.9: guess high, lines break at words
+  for _, l in ipairs(lines) do n = n + math.max(1, math.ceil(vim.fn.strdisplaywidth(l) / width)) end
+  return n
+end
+
 local function render()
   local t = S.task
   local head = t.kind == 'lesson' and ('Lesson %d of %d:  %s'):format(S.li, #LESSONS, t.title)
@@ -447,11 +455,12 @@ local function render()
   api.nvim_buf_add_highlight(B.tip, ns, 'DojoMode', #lines - 4, 0, -1)
   api.nvim_buf_add_highlight(B.tip, ns, S.done and 'DojoDone' or S.hinted and 'WarningMsg' or 'Normal', status - 1, 0, -1)
   api.nvim_buf_add_highlight(B.tip, ns, 'Comment', #lines - 1, 0, -1)
-  api.nvim_win_set_height(W.tip, #lines)
+  S.rows = math.max(S.rows, tip_rows(lines)) -- only grows during a task, so your buffer does not jump around
+  api.nvim_win_set_height(W.tip, S.rows)
 end
 
 local function load_task(t)
-  S.task, S.done, S.hinted, S.counting, S.said = t, false, false, false, {}
+  S.task, S.done, S.hinted, S.counting, S.said, S.rows = t, false, false, false, {}, 0
   vim.cmd('diffoff!')
   local b = B.work
   vim.bo[b].modifiable = true
