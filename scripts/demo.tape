@@ -5,9 +5,10 @@
 Output demo.gif
 Require nvim
 Set Shell "bash"
-Set FontSize 20
-Set Width 1200
-Set Height 640
+Set FontSize 18
+# wide enough that the Done line is never pushed out of view
+Set Width 1480
+Set Height 620
 Set TypingSpeed 250ms
 
 Hide

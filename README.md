@@ -2,9 +2,7 @@
 
 **Golf-par Vim drills inside real Neovim.**
 
-<!-- DEMO: run `vhs scripts/demo.tape`, commit demo.gif, then replace this comment with:
 ![Solving three vimdojo lessons at par](demo.gif)
--->
 
 You get a buffer on the left and a goal on the right. Make them match, or land the cursor on
 the orange character. Every key you press is counted against par, the number of keys the
