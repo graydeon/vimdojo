@@ -436,6 +436,8 @@ local function test_play()
     play('wgUiw', 'U = uppercase', 'w (the word)', 'Done!') -- not U = undo line, w = next word
     play(':L 18\r', 'Lesson 18 of')
     play('Ggg0', 'g = first line', '0 = line')
+    play(':L 27\r', 'Lesson 27 of')
+    play('do', 'MODE: NORMAL', 'Keys used: 2') -- diff mode would copy the goal
     if vim.fn.has('nvim-0.10') == 1 then -- keys that arrive together all count
       play(':L 8\r', 'Lesson 8 of')
       play('lllxx', 'Done! 5 keys')
@@ -777,6 +779,8 @@ local function start()
       say(api.nvim_get_mode().mode == 'i' and 'Arrows are off. Press Esc, then use h j k l.' or 'Arrows are off. Use h j k l.')
     end)
   end
+  -- the panes are in diff mode, where do copies the goal into your buffer and dp tries the reverse
+  for _, k in ipairs({ 'o', 'p' }) do vim.keymap.set('o', k, '<Esc>', { buffer = B.work }) end
   vim.keymap.set('n', '<CR>', function() return S.done and '<Cmd>S<CR>' or '<CR>' end, { expr = true })
 
   local cmd = api.nvim_create_user_command
