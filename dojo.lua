@@ -436,6 +436,10 @@ local function test_play()
     play('wgUiw', 'U = uppercase', 'w (the word)', 'Done!') -- not U = undo line, w = next word
     play(':L 18\r', 'Lesson 18 of')
     play('Ggg0', 'g = first line', '0 = line')
+    if vim.fn.has('nvim-0.10') == 1 then -- keys that arrive together all count
+      play(':L 8\r', 'Lesson 8 of')
+      play('lllxx', 'Done! 5 keys')
+    end
     quit()
   end)
   vim.fn.jobstop(job)
@@ -723,15 +727,16 @@ local function start()
   vim.wo[W.tip].statusline = '%#WinSeparator#%{repeat("─", winwidth(0))}'
 
   -- count every key typed in your buffer, except : commands.
-  -- nvim 0.9 also reports the keys some commands replay (x runs dl, . reruns your change),
-  -- so after one of those, ignore keys until nvim is idle again.
+  -- nvim also reports the keys some commands replay (x runs dl, . reruns your change). From 0.10 on it
+  -- says which keys were typed. 0.9 does not, so there ignore keys after one of those until nvim is idle.
   local REPLAYS = { x = 1, X = 1, D = 1, C = 1, s = 1, S = 1, Y = 1, ['.'] = 1, ['&'] = 1 }
   local mute, prev = false, ''
-  vim.on_key(function(k)
+  vim.on_key(function(k, typed)
+    if typed == '' then return end
     if not S.counting or S.done or mute or api.nvim_get_current_win() ~= W.work then return end
     local m = api.nvim_get_mode().mode
     if (m:sub(1, 1) == 'c' and vim.fn.getcmdtype() == ':') or (k == ':' and m == 'n') then return end
-    if m == 'n' and (REPLAYS[k] or prev == '@') then
+    if not typed and m == 'n' and (REPLAYS[k] or prev == '@') then
       mute = true
       vim.schedule(function() mute = false end)
     end
