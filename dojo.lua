@@ -324,7 +324,8 @@ local function set_options()
   o.mouse, o.showcmd, o.ruler, o.laststatus = '', true, true, 0
   o.diffopt = 'internal,filler,context:9999'
   o.shortmess = o.shortmess .. 'I'
-  o.termguicolors = true
+  -- not every terminal has 24-bit color (macOS Terminal); without it the cterm colors below apply
+  if (vim.env.COLORTERM or ''):match('truecolor') or vim.env.COLORTERM == '24bit' then o.termguicolors = true end
 end
 
 local function run_test(t)
@@ -358,7 +359,7 @@ local function test()
   for _, d in ipairs(DRILLS) do
     for _ = 1, 40 do check('drill ' .. d.id, make_drill(d)) end
   end
-  io.stdout:write(('%d/%d passed\n'):format(n - fails, n))
+  io.stdout:write(('\n%d/%d passed (%d lessons, %d drills)\n'):format(n - fails, n, #LESSONS, n - #LESSONS))
   vim.cmd(fails > 0 and 'cquit' or 'qa!')
 end
 
@@ -559,9 +560,9 @@ end
 
 local function start()
   set_options()
-  api.nvim_set_hl(0, 'DojoTarget', { bg = '#ff8800', fg = '#000000', bold = true })
-  api.nvim_set_hl(0, 'DojoMode', { fg = '#5fafff', bold = true })
-  api.nvim_set_hl(0, 'DojoDone', { fg = '#5fd75f', bold = true })
+  api.nvim_set_hl(0, 'DojoTarget', { bg = '#ff8800', fg = '#000000', ctermbg = 208, ctermfg = 16, bold = true })
+  api.nvim_set_hl(0, 'DojoMode', { fg = '#5fafff', ctermfg = 75, bold = true })
+  api.nvim_set_hl(0, 'DojoDone', { fg = '#5fd75f', ctermfg = 77, bold = true })
 
   local blank = api.nvim_get_current_buf()
   B.work = api.nvim_create_buf(false, false)
@@ -659,4 +660,8 @@ local function start()
   if not S.task then goto_lesson(1) end
 end
 
-api.nvim_create_autocmd('VimEnter', { once = true, callback = mode == 'test' and test or start })
+if mode == 'test' then
+  dojo_test = test -- the launcher calls this
+else
+  api.nvim_create_autocmd('VimEnter', { once = true, callback = start })
+end

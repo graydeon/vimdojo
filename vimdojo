@@ -4,15 +4,38 @@
 #   vimdojo drill    random drills, weighted toward what you are slow at
 #   vimdojo stats    how you are doing per drill
 #   vimdojo test     check every lesson and drill solution (headless)
-d=$(dirname "$(readlink -f "$0")")
+
+# follow symlinks by hand: readlink -f is missing on older macOS
+self=$0
+while [ -L "$self" ]; do
+	link=$(readlink "$self")
+	case $link in
+	/*) self=$link ;;
+	*) self=$(dirname "$self")/$link ;;
+	esac
+done
+d=$(CDPATH='' cd "$(dirname "$self")" && pwd -P) || exit 1
 log=${XDG_STATE_HOME:-$HOME/.local/state}/vimdojo.log
 export DOJO_DIR="$d"
-case $1 in
+
+case ${1:-lessons} in
+lessons | drill | test) ;;
 stats)
 	[ -f "$log" ] || { echo "no progress yet"; exit; }
 	awk '{ split($4,k,"="); split($5,p,"="); id=$2" "$3; n[id]++; r[id]+=k[2]/p[2] }
 	     END { for (i in n) printf "%-14s %4d done  %5.2fx par\n", i, n[i], r[i]/n[i] }' "$log" | sort
+	exit
 	;;
-test) DOJO_MODE=test exec nvim --clean --headless -u "$d/dojo.lua" ;;
-*) DOJO_MODE=${1:-lessons} exec nvim --clean -u "$d/dojo.lua" ;;
+-h | --help) sed -n '2,6s/^# //p' "$self"; exit ;;
+*) sed -n '2,6s/^# //p' "$self" >&2; exit 2 ;;
 esac
+
+command -v nvim >/dev/null || { echo "vimdojo needs Neovim 0.9 or newer (nvim not found)" >&2; exit 1; }
+case $(nvim --version) in
+"NVIM v0."[0-8].*) echo "vimdojo needs Neovim 0.9 or newer" >&2; exit 1 ;;
+esac
+
+export DOJO_MODE="${1:-lessons}"
+# cquit is reached only if the test could not run, so a broken file fails instead of hanging
+[ "$DOJO_MODE" = test ] && exec nvim --clean --headless -u "$d/dojo.lua" -c 'lua dojo_test()' -c cquit
+exec nvim --clean -u "$d/dojo.lua"
