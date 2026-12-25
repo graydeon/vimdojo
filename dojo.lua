@@ -414,6 +414,9 @@ local function test_play()
     play('\r', 'Lesson 2 of') -- still in the lessons
     play(':L 10\r', 'Lesson 10 of', 'Made a mistake? press u')
     play(':H\r', 'Answer: llibig Space Esc')
+    play(':R\ri', 'MODE: INSERT', 'Made a mistake? Press Esc, then u')
+    play('\127', '(Backspace)')
+    play('\27:R\r', 'nothing yet', 'Made a mistake? press u')
     play('llibig \27', 'Done! 8 keys. That is par.')
     vim.fn.chansend(job, 'q:') -- a slip for :q
     vim.wait(300)
@@ -564,9 +567,12 @@ local function render()
     lines[status] = S.result
   else
     if S.keys >= 2 * t.par + 2 then S.hinted = true end -- stuck: just show the answer
-    -- u only helps where the text can change
-    lines[status] = S.hinted and ('Answer: %s      (%s:R and Enter to start over)'):format(pretty(t.keys), t.target and '' or 'press u to undo, or ')
-      or ('Keys used: %d (par: %d)   Made a mistake? %s   Quit: :q then Enter'):format(S.keys, t.par, t.target and ':R then Enter' or 'press u')
+    -- u only helps where the text can change, and while typing it is just a letter, like :q and :R
+    local typing = api.nvim_get_mode().mode:match('^[iR]')
+    local undo = typing and 'Press Esc, then u' or 'press u'
+    lines[status] = S.hinted and ('Answer: %s      (%s:R and Enter to start over)'):format(pretty(t.keys), t.target and '' or undo .. ' to undo, or ')
+      or ('Keys used: %d (par: %d)   Made a mistake? %s%s'):format(S.keys, t.par, t.target and ':R then Enter' or undo,
+        typing and '' or '   Quit: :q then Enter')
   end
   lines[#lines + 1] = 'More: :H answer   :R start over   :S skip   :L list lessons   :D drills'
   put(B.tip, lines)
