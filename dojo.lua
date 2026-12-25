@@ -435,7 +435,7 @@ local function test_play()
     play(':L 34\r', 'Lesson 34 of')
     play('wgUiw', 'U = uppercase', 'w (the word)', 'Done!') -- not U = undo line, w = next word
     play(':L 18\r', 'Lesson 18 of')
-    play('Ggg', 'g = first line')
+    play('Ggg0', 'g = first line', '0 = line')
     quit()
   end)
   vim.fn.jobstop(job)
@@ -501,7 +501,7 @@ local function meaning(k, m, prev)
   if prev:match('^[fFtTr]$') and m:sub(1, 2) ~= 'no' or prev:match('^[fFtT]$') then
     return key .. ' (that letter)', true
   end
-  if prev == 'g' then return key .. (AFTER_G[k] and ' = ' .. AFTER_G[k] or '') end
+  if prev == 'g' then return key .. (AFTER_G[k] and ' = ' .. AFTER_G[k] or ''), not k:match('^[Uu~]$') end
   if m:sub(1, 2) == 'no' or prev:match('^[dcy]$') then
     if prev == 'i' or prev == 'a' then return key .. (k == 'w' and ' (the word)' or ''), true end
     if k == prev then return key .. ' (the whole line)' end
